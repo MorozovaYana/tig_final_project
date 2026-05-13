@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SDI Madrid Safety Map - Emergency Services</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        #map { 
+            height: 100vh; 
+            width: 100%; 
+        }
+        
+        #controls {
+            position: absolute; 
+            top: 10px; 
+            left: 10px; 
+            z-index: 5;
+            background: white; 
+            padding: 15px; 
+            border-radius: 8px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3); 
+            font-family: 'Segoe UI', Arial, sans-serif;
+            min-width: 220px;
+            background: rgba(255, 255, 255, 0.95);
+        }
+        
+        .layer-toggle { 
+            margin-bottom: 10px; 
+            cursor: pointer;
+            padding: 5px;
+            border-radius: 4px;
+            transition: background-color 0.2s;
+        }
+        
+        .layer-toggle:hover {
+            background-color: #f0f0f0;
+        }
+        
+        h3 {
+            margin-top: 0;
+            margin-bottom: 12px;
+            font-size: 16px;
+            color: #333;
+        }
+        
+        .legend {
+            margin-top: 15px;
+            padding-top: 10px;
+            border-top: 1px solid #ddd;
+            font-size: 12px;
+        }
+        
+        .status {
+            position: absolute;
+            bottom: 10px;
+            right: 10px;
+            z-index: 5;
+            background: rgba(0,0,0,0.8);
+            color: white;
+            padding: 8px 15px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-family: Arial;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+            transition: opacity 0.5s;
+            pointer-events: none;
+        }
+        
+        button {
+            margin-top: 10px;
+            width: 100%;
+            padding: 8px;
+            background: #4285F4;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        
+        button:hover {
+            background: #3367D6;
+        }
+    </style>
+</head>
+<body>
+    <div id="controls">
+        <h3>🚨 Madrid Critical Services</h3>
+        <div class="layer-toggle">
+            <input type="checkbox" id="police" checked> 
+            <span style="color: #4285F4;">🔵 Police</span>
+        </div>
+        <div class="layer-toggle">
+            <input type="checkbox" id="fire" checked> 
+            <span style="color: #EA4335;">🔴 Fire Department</span>
+        </div>
+        <div class="layer-toggle">
+            <input type="checkbox" id="hospital" checked> 
+            <span style="color: #34A853;">🟢 Hospitals</span>
+        </div>
+        <div class="legend">
+            <div class="legend-item">Total Objects:</div>
+            <div id="stats" style="font-size: 11px; margin-top: 5px;"></div>
+        </div>
+        <button onclick="resetMap()">Reset View</button>
+    </div>
+    
+    <div id="map"></div>
+    
+    <div class="status" id="status">
+        Loading map...
+    </div>
+
+    <script>
+        let map;
+        let policeMarkers = [];
+        let fireMarkers = [];
+        let hospitalMarkers = [];
+        
+        function updateStatus(message, isError = false) {
+            const statusDiv = document.getElementById('status');
+            statusDiv.innerHTML = message;
+            statusDiv.style.backgroundColor = isError ? 'rgba(220, 53, 69, 0.9)' : 'rgba(0,0,0,0.8)';
+            statusDiv.style.opacity = '1';
+            
+            setTimeout(() => {
+                if (!isError) {
+                    statusDiv.style.opacity = '0';
+                }
+            }, 3000);
+        }
+        
+        function updateStats() {
+            document.getElementById('stats').innerHTML = `
+                <div>🔵 Police: ${policeMarkers.length}</div>
+                <div>🔴 Fire: ${fireMarkers.length}</div>
+                <div>🟢 Hospitals: ${hospitalMarkers.length}</div>
+                <div style="margin-top: 5px; color: #666;">📌 Total: ${policeMarkers.length + fireMarkers.length + hospitalMarkers.length}</div>
+            `;
+        }
+        
+        function resetMap() {
+            if (map) {
+                map.setCenter({ lat: 40.4167, lng: -3.7037 });
+                map.setZoom(13);
+                updateStatus('View reset to Madrid center');
+            }
+        }
+        
+        function toggleLayer(layerName, isVisible) {
+            let markers;
+            if (layerName === 'police') markers = policeMarkers;
+            else if (layerName === 'fire') markers = fireMarkers;
+            else markers = hospitalMarkers;
+            
+            markers.forEach(marker => {
+                marker.setMap(isVisible ? map : null);
+            });
+        }
+        
+        // Load and parse GeoJSON file
+        async function loadGeoJSON(url, color, markerArray) {
+            try {
+                updateStatus(`Loading ${url}...`);
+                const response = await fetch(url);
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${url} not found`);
+                }
+                
+                const geojson = await response.json();
+                
+                if (!geojson.features) {
+                    throw new Error('Invalid GeoJSON format: no features array');
+                }
+                
+                // Create markers from GeoJSON
+                geojson.features.forEach(feature => {
+                    // Get coordinates (GeoJSON format: [longitude, latitude])
+                    const coordinates = feature.geometry.coordinates;
+                    const lng = coordinates[0];
+                    const lat = coordinates[1];
+                    const properties = feature.properties;
+                    
+                    // Create marker
+                    const marker = new google.maps.Marker({
+                        position: { lat: lat, lng: lng },
+                        map: map,
+                        icon: `http://maps.google.com/mapfiles/ms/icons/${color}-dot.png`,
+                        title: properties.name || properties.NOMBRE || 'Unknown'
+                    });
+                    
+                    // Create info window content
+                    let content = '<div style="padding: 10px; min-width: 200px; font-family: Arial, sans-serif;">';
+                    
+                    const name = properties.name || properties.NOMBRE || properties.nombre || 'No name';
+                    content += `<h4 style="margin: 0 0 8px 0; color: #333;">${name}</h4>`;
+                    
+                    const address = properties.address || properties.ADDRESS || properties.direccion;
+                    if (address) {
+                        content += `<div style="font-size: 12px; color: #666; margin-bottom: 4px;">📍 ${address}</div>`;
+                    }
+                    
+                    const phone = properties.phone || properties.PHONE || properties.telefono;
+                    if (phone) {
+                        content += `<div style="font-size: 12px; color: #666; margin-bottom: 4px;">📞 ${phone}</div>`;
+                    }
+                    
+                    const district = properties.district || properties.DISTRICT || properties.distrito;
+                    if (district) {
+                        content += `<div style="font-size: 12px; color: #666;">🏘️ ${district}</div>`;
+                    }
+                    
+                    content += '</div>';
+                    
+                    const infoWindow = new google.maps.InfoWindow({ content: content });
+                    
+                    marker.addListener('click', () => {
+                        infoWindow.open(map, marker);
+                    });
+                    
+                    markerArray.push(marker);
+                });
+                
+                updateStatus(`Loaded ${markerArray.length} markers from ${url}`);
+                updateStats();
+                
+            } catch(error) {
+                console.error(`Error loading ${url}:`, error);
+                updateStatus(`Failed to load ${url}. Make sure the file exists and you're using a web server (http://localhost:8000)`, true);
+            }
+        }
+        
+        async function initMap() {
+            updateStatus('Initializing map...');
+            
+            // Create map centered on Madrid
+            map = new google.maps.Map(document.getElementById("map"), {
+                center: { lat: 40.4167, lng: -3.7037 },
+                zoom: 13,
+                streetViewControl: true,
+                fullscreenControl: true,
+                zoomControl: true,
+                mapTypeControl: true
+            });
+            
+            updateStatus('Loading GeoJSON files...');
+            
+            // Load all three GeoJSON files
+            await Promise.all([
+                loadGeoJSON('police.geojson', 'blue', policeMarkers),
+                loadGeoJSON('firefighters.geojson', 'red', fireMarkers),
+                loadGeoJSON('hospitals.geojson', 'green', hospitalMarkers)
+            ]);
+            
+            const total = policeMarkers.length + fireMarkers.length + hospitalMarkers.length;
+            
+            if (total > 0) {
+                updateStatus(`Map ready! ${total} total markers loaded from your JSON files`);
+            } else {
+                updateStatus(`No markers loaded. Check that your GeoJSON files exist and have valid data`, true);
+            }
+            
+            setTimeout(() => {
+                document.getElementById('status').style.opacity = '0';
+            }, 5000);
+        }
+        
+        // Event listeners
+        document.getElementById('police').addEventListener('change', (e) => toggleLayer('police', e.target.checked));
+        document.getElementById('fire').addEventListener('change', (e) => toggleLayer('fire', e.target.checked));
+        document.getElementById('hospital').addEventListener('change', (e) => toggleLayer('hospital', e.target.checked));
+        
+        window.resetMap = resetMap;
+        window.initMap = initMap;
+    </script>
+    
+    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDKa8BgM3rVz-uuQ8k1_bzY-BF0u2RL_ts&callback=initMap"></script>
+</body>
+</html>
