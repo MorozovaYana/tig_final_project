@@ -26,7 +26,8 @@
             border-radius: 8px;
             box-shadow: 0 2px 6px rgba(0,0,0,0.3); 
             font-family: 'Segoe UI', Arial, sans-serif;
-            min-width: 220px;
+            min-width: 250px;
+            max-width: 300px;
             background: rgba(255, 255, 255, 0.95);
         }
         
@@ -87,6 +88,22 @@
         button:hover {
             background: #3367D6;
         }
+
+        #nearby-list {
+            font-size: 11px; 
+            margin-top: 8px; 
+            max-height: 180px; 
+            overflow-y: auto; 
+            color: #333;
+            padding-right: 5px;
+        }
+        .nearby-item {
+            padding: 4px;
+            margin-bottom: 4px;
+            background: #f9f9f9;
+            border-left: 3px solid #666;
+            border-radius: 2px;
+        }
     </style>
 </head>
 <body>
@@ -104,10 +121,17 @@
             <input type="checkbox" id="hospital" checked> 
             <span style="color: #34A853;">🟢 Hospitals</span>
         </div>
+        
         <div class="legend">
             <div class="legend-item">Total Objects:</div>
             <div id="stats" style="font-size: 11px; margin-top: 5px;"></div>
         </div>
+
+        <div class="legend" style="background: #f5f5f5; padding: 10px; border-radius: 6px; margin-top: 10px;">
+            <strong>📍 Objects in 1km Radius:</strong>
+            <div id="nearby-list">Click on any service to analyze its 1km buffer zone.</div>
+        </div>
+        
         <button onclick="resetMap()">Reset View</button>
     </div>
     
@@ -122,6 +146,9 @@
         let policeMarkers = [];
         let fireMarkers = [];
         let hospitalMarkers = [];
+        let currentCircle = null;
+        let globalInfoWindow = null; // Одне глобальне вікно для всієї карти
+        let activeMarker = null;    // Зберігаємо сам об'єкт активного маркера
         
         function updateStatus(message, isError = false) {
             const statusDiv = document.getElementById('status');
@@ -149,8 +176,22 @@
             if (map) {
                 map.setCenter({ lat: 40.4167, lng: -3.7037 });
                 map.setZoom(13);
+                clearActiveAnalysis();
                 updateStatus('View reset to Madrid center');
             }
+        }
+
+        // Функція для очищення аналізу
+        function clearActiveAnalysis() {
+            if (currentCircle) {
+                currentCircle.setMap(null);
+                currentCircle = null;
+            }
+            if (globalInfoWindow) {
+                globalInfoWindow.close();
+            }
+            activeMarker = null;
+            document.getElementById('nearby-list').innerHTML = 'Click on any service to analyze its 1km buffer zone.';
         }
         
         function toggleLayer(layerName, isVisible) {
@@ -162,85 +203,114 @@
             markers.forEach(marker => {
                 marker.setMap(isVisible ? map : null);
             });
-        }
-        
-        // Load and parse GeoJSON file
-        async function loadGeoJSON(url, color, markerArray) {
-            try {
-                updateStatus(`Loading ${url}...`);
-                const response = await fetch(url);
-                
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}: ${url} not found`);
-                }
-                
-                const geojson = await response.json();
-                
-                if (!geojson.features) {
-                    throw new Error('Invalid GeoJSON format: no features array');
-                }
-                
-                // Create markers from GeoJSON
-                geojson.features.forEach(feature => {
-                    // Get coordinates (GeoJSON format: [longitude, latitude])
-                    const coordinates = feature.geometry.coordinates;
-                    const lng = coordinates[0];
-                    const lat = coordinates[1];
-                    const properties = feature.properties;
-                    
-                    // Create marker
-                    const marker = new google.maps.Marker({
-                        position: { lat: lat, lng: lng },
-                        map: map,
-                        icon: `http://maps.google.com/mapfiles/ms/icons/${color}-dot.png`,
-                        title: properties.name || properties.NOMBRE || 'Unknown'
-                    });
-                    
-                    // Create info window content
-                    let content = '<div style="padding: 10px; min-width: 200px; font-family: Arial, sans-serif;">';
-                    
-                    const name = properties.name || properties.NOMBRE || properties.nombre || 'No name';
-                    content += `<h4 style="margin: 0 0 8px 0; color: #333;">${name}</h4>`;
-                    
-                    const address = properties.address || properties.ADDRESS || properties.direccion;
-                    if (address) {
-                        content += `<div style="font-size: 12px; color: #666; margin-bottom: 4px;">📍 ${address}</div>`;
-                    }
-                    
-                    const phone = properties.phone || properties.PHONE || properties.telefono;
-                    if (phone) {
-                        content += `<div style="font-size: 12px; color: #666; margin-bottom: 4px;">📞 ${phone}</div>`;
-                    }
-                    
-                    const district = properties.district || properties.DISTRICT || properties.distrito;
-                    if (district) {
-                        content += `<div style="font-size: 12px; color: #666;">🏘️ ${district}</div>`;
-                    }
-                    
-                    content += '</div>';
-                    
-                    const infoWindow = new google.maps.InfoWindow({ content: content });
-                    
-                    marker.addListener('click', () => {
-                        infoWindow.open(map, marker);
-                    });
-                    
-                    markerArray.push(marker);
-                });
-                
-                updateStatus(`Loaded ${markerArray.length} markers from ${url}`);
-                updateStats();
-                
-            } catch(error) {
-                console.error(`Error loading ${url}:`, error);
-                updateStatus(`Failed to load ${url}. Make sure the file exists and you're using a web server (http://localhost:8000)`, true);
+
+            // Надійне виправлення: перевіряємо, чи активний маркер міститься в масиві шару, який щойно вимкнули
+            if (!isVisible && activeMarker && markers.includes(activeMarker)) {
+                clearActiveAnalysis();
+            }
+
+            // Якщо якийсь маркер активний, і ми ховаємо/показуємо ІНШІ шари, оновлюємо динамічно список у радіусі
+            if (activeMarker) {
+                findObjectsInRadius(activeMarker.getPosition());
             }
         }
         
+        // Пошук об'єктів у радіусі 1 км
+        function findObjectsInRadius(centerLatLng) {
+            const nearbyListDiv = document.getElementById('nearby-list');
+            nearbyListDiv.innerHTML = ''; 
+
+            let foundAny = false;
+            
+            const categories = [
+                { name: 'Police 🔵', markers: policeMarkers, color: '#4285F4' },
+                { name: 'Fire 🔴', markers: fireMarkers, color: '#EA4335' },
+                { name: 'Hospital 🟢', markers: hospitalMarkers, color: '#34A853' }
+            ];
+
+            categories.forEach(cat => {
+                cat.markers.forEach(marker => {
+                    // Перевіряємо тільки ті маркери, які зараз видимі на карті
+                    if (marker.getMap() !== null) {
+                        const distance = google.maps.geometry.spherical.computeDistanceBetween(centerLatLng, marker.getPosition());
+                        
+                        // Відстань має бути в межах 1км, але більше 1м (щоб маркер не знаходив сам себе)
+                        if (distance <= 1000 && distance > 1) {
+                            foundAny = true;
+                            const item = document.createElement('div');
+                            item.className = 'nearby-item';
+                            item.style.borderLeftColor = cat.color;
+                            item.innerHTML = `<strong>${cat.name}</strong><br>${marker.getTitle()} <span style="color:#666;">(${distance.toFixed(0)}m away)</span>`;
+                            nearbyListDiv.appendChild(item);
+                        }
+                    }
+                });
+            });
+
+            if (!foundAny) {
+                nearbyListDiv.innerHTML = '<div style="color: #777; font-style: italic;">No other active services found within 1km radius.</div>';
+            }
+        }
+        
+        // Load and parse GeoJSON file
+        function loadGeoJSON(url, color, markersArray) {
+            return fetch(url)
+                .then(response => response.json())
+                .then(data => {
+                    data.features.forEach(feature => {
+                        const coords = feature.geometry.coordinates;
+                        const latLng = new google.maps.LatLng(coords[1], coords[0]); 
+                        
+                        // Використовуємо красиві офіційні іконки Google
+                        const marker = new google.maps.Marker({
+                            position: latLng,
+                            map: map,
+                            icon: `http://maps.google.com/mapfiles/ms/icons/${color}-dot.png`,
+                            title: feature.properties.NOMBRE || "Emergency Object"
+                        });
+
+                        // КЛІК НА МАРКЕР
+                        marker.addListener('click', function() {
+                            if (currentCircle) currentCircle.setMap(null);
+
+                            activeMarker = marker; // Запам'ятовуємо поточний маркер як активний
+
+                            // Створюємо коло радіусом 1 км навколо цього маркера
+                            currentCircle = new google.maps.Circle({
+                                strokeColor: "#2196F3",       
+                                strokeOpacity: 0.7,
+                                strokeWeight: 2,
+                                fillColor: "#2196F3",         
+                                fillOpacity: 0.12,            
+                                map: map,
+                                center: latLng,               
+                                radius: 1000                  
+                            });
+
+                            findObjectsInRadius(latLng);
+
+                            const name = feature.properties.NOMBRE || 'Emergency Service';
+                            
+                            // Оновлюємо контент нашого єдиного глобального вікна і відкриваємо його
+                            globalInfoWindow.setContent(`
+                                <div style="color: black; font-family: Arial; padding: 5px; min-width: 150px;">
+                                    <strong>${name}</strong><br>
+                                    <span style="color: #4285F4; font-size: 11px;">1 km analysis zone active</span>
+                                </div>
+                            `);
+                            globalInfoWindow.open(map, marker);
+                        });
+
+                        markersArray.push(marker);
+                    });
+                })
+                .catch(error => console.error('Error loading GeoJSON:', error));
+        }
+        
+
         async function initMap() {
             updateStatus('Initializing map...');
             
-            // Create map centered on Madrid
             map = new google.maps.Map(document.getElementById("map"), {
                 center: { lat: 40.4167, lng: -3.7037 },
                 zoom: 13,
@@ -249,16 +319,25 @@
                 zoomControl: true,
                 mapTypeControl: true
             });
+
+            // Ініціалізуємо глобальне інформаційне вікно лише один раз
+            globalInfoWindow = new google.maps.InfoWindow();
+            
+            // Налаштовуємо подію закриття хрестиком ТУТ — один раз для всієї карти
+            globalInfoWindow.addListener('closeclick', function() {
+                clearActiveAnalysis(); 
+            });
             
             updateStatus('Loading GeoJSON files...');
             
-            // Load all three GeoJSON files
             await Promise.all([
                 loadGeoJSON('police.geojson', 'blue', policeMarkers),
                 loadGeoJSON('firefighters.geojson', 'red', fireMarkers),
                 loadGeoJSON('hospitals.geojson', 'green', hospitalMarkers)
             ]);
-            
+
+            updateStats();
+
             const total = policeMarkers.length + fireMarkers.length + hospitalMarkers.length;
             
             if (total > 0) {
@@ -272,7 +351,6 @@
             }, 5000);
         }
         
-        // Event listeners
         document.getElementById('police').addEventListener('change', (e) => toggleLayer('police', e.target.checked));
         document.getElementById('fire').addEventListener('change', (e) => toggleLayer('fire', e.target.checked));
         document.getElementById('hospital').addEventListener('change', (e) => toggleLayer('hospital', e.target.checked));
@@ -281,6 +359,6 @@
         window.initMap = initMap;
     </script>
     
-    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDKa8BgM3rVz-uuQ8k1_bzY-BF0u2RL_ts&callback=initMap"></script>
+    <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDKa8BgM3rVz-uuQ8k1_bzY-BF0u2RL_ts&libraries=geometry&callback=initMap"></script>
 </body>
 </html>
