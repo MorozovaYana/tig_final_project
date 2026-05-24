@@ -147,8 +147,8 @@
         let fireMarkers = [];
         let hospitalMarkers = [];
         let currentCircle = null;
-        let globalInfoWindow = null; // Одне глобальне вікно для всієї карти
-        let activeMarker = null;    // Зберігаємо сам об'єкт активного маркера
+        let globalInfoWindow = null; 
+        let activeMarker = null;    
         
         function updateStatus(message, isError = false) {
             const statusDiv = document.getElementById('status');
@@ -181,7 +181,7 @@
             }
         }
 
-        // Функція для очищення аналізу
+        
         function clearActiveAnalysis() {
             if (currentCircle) {
                 currentCircle.setMap(null);
@@ -204,18 +204,15 @@
                 marker.setMap(isVisible ? map : null);
             });
 
-            // Надійне виправлення: перевіряємо, чи активний маркер міститься в масиві шару, який щойно вимкнули
             if (!isVisible && activeMarker && markers.includes(activeMarker)) {
                 clearActiveAnalysis();
             }
 
-            // Якщо якийсь маркер активний, і ми ховаємо/показуємо ІНШІ шари, оновлюємо динамічно список у радіусі
             if (activeMarker) {
                 findObjectsInRadius(activeMarker.getPosition());
             }
         }
         
-        // Пошук об'єктів у радіусі 1 км
         function findObjectsInRadius(centerLatLng) {
             const nearbyListDiv = document.getElementById('nearby-list');
             nearbyListDiv.innerHTML = ''; 
@@ -230,11 +227,11 @@
 
             categories.forEach(cat => {
                 cat.markers.forEach(marker => {
-                    // Перевіряємо тільки ті маркери, які зараз видимі на карті
+                   
                     if (marker.getMap() !== null) {
                         const distance = google.maps.geometry.spherical.computeDistanceBetween(centerLatLng, marker.getPosition());
                         
-                        // Відстань має бути в межах 1км, але більше 1м (щоб маркер не знаходив сам себе)
+                        
                         if (distance <= 1000 && distance > 1) {
                             foundAny = true;
                             const item = document.createElement('div');
@@ -252,7 +249,7 @@
             }
         }
         
-        // Load and parse GeoJSON file
+      
         function loadGeoJSON(url, color, markersArray) {
             return fetch(url)
                 .then(response => response.json())
@@ -261,7 +258,7 @@
                         const coords = feature.geometry.coordinates;
                         const latLng = new google.maps.LatLng(coords[1], coords[0]); 
                         
-                        // Використовуємо красиві офіційні іконки Google
+       
                         const marker = new google.maps.Marker({
                             position: latLng,
                             map: map,
@@ -269,13 +266,13 @@
                             title: feature.properties.NOMBRE || "Emergency Object"
                         });
 
-                        // КЛІК НА МАРКЕР
+                      
                         marker.addListener('click', function() {
                             if (currentCircle) currentCircle.setMap(null);
 
-                            activeMarker = marker; // Запам'ятовуємо поточний маркер як активний
+                            activeMarker = marker; 
 
-                            // Створюємо коло радіусом 1 км навколо цього маркера
+                        
                             currentCircle = new google.maps.Circle({
                                 strokeColor: "#2196F3",       
                                 strokeOpacity: 0.7,
@@ -291,7 +288,7 @@
 
                             const name = feature.properties.NOMBRE || 'Emergency Service';
                             
-                            // Оновлюємо контент нашого єдиного глобального вікна і відкриваємо його
+                          
                             globalInfoWindow.setContent(`
                                 <div style="color: black; font-family: Arial; padding: 5px; min-width: 150px;">
                                     <strong>${name}</strong><br>
@@ -320,10 +317,10 @@
                 mapTypeControl: true
             });
 
-            // Ініціалізуємо глобальне інформаційне вікно лише один раз
+           
             globalInfoWindow = new google.maps.InfoWindow();
             
-            // Налаштовуємо подію закриття хрестиком ТУТ — один раз для всієї карти
+          
             globalInfoWindow.addListener('closeclick', function() {
                 clearActiveAnalysis(); 
             });
